@@ -66,6 +66,7 @@ def register_player(nick, password):
             "password": password,
             "is_approved": False,
             "is_admin": False,
+            "is_moderator": False,
         }
     ).execute()
 
@@ -82,6 +83,12 @@ def delete_player(nick):
 
 def update_player_password(nick, new_password):
     supabase.table("players").update({"password": new_password}).eq(
+        "player_name", nick
+    ).execute()
+
+
+def update_player_mod_status(nick, is_mod):
+    supabase.table("players").update({"is_moderator": is_mod}).eq(
         "player_name", nick
     ).execute()
 
@@ -136,15 +143,21 @@ if st.session_state["user"] is None:
                 else:
                     register_player(reg_nick.strip(), reg_pass.strip())
                     st.sidebar.success(
-                        "Konto zostało utworzone! Oczekuje na akceptację przez Admina."
+                        "Konto zostało utworzone! Oczekuje na akceptację przez Moderatora lub Admina."
                     )
             else:
                 st.sidebar.warning("Wypełnij wszystkie pola!")
 else:
     current_user = st.session_state["user"]
-    role = "👑 Admin" if current_user["is_admin"] else "🛡️ Gracz"
+    if current_user["is_admin"]:
+        role_label = "👑 Admin"
+    elif current_user.get("is_moderator", False):
+        role_label = "⚔️ Moderator"
+    else:
+        role_label = "🛡️ Gracz"
+
     st.sidebar.success(
-        f"Zalogowany: **{current_user['player_name']}** ({role})"
+        f"Zalogowany: **{current_user['player_name']}** ({role_label})"
     )
 
     if st.sidebar.button("🚪 Wyloguj się"):
@@ -204,15 +217,20 @@ def get_raw_requirements(item_name, amount=1):
     return requirements
 
 
-# 3. ZAKŁADKI (DLA ADMINA DODAJEMY 5. ZAKŁADKĘ)
+# 3. ZAKŁADKI
 tab_names = [
     "📦 Stan Magazynu",
     "🔨 Rzemiosło (Crafting)",
     "➕ Dostawa / Zużycie",
     "📜 Dziennik i Statystyki",
 ]
-if st.session_state["user"]["is_admin"]:
-    tab_names.append("👑 Panel Admina")
+
+is_user_admin = st.session_state["user"]["is_admin"]
+is_user_mod = st.session_state["user"].get("is_moderator", False)
+can_manage = is_user_admin or is_user_mod
+
+if can_manage:
+    tab_names.append("🛡️ Panel Zarządzania")
 
 tabs = st.tabs(tab_names)
 
@@ -464,19 +482,23 @@ with tabs[3]:
         else:
             st.warning("Brak wpisów spełniających wybrane kryteria filtrów.")
 
-# --- ZAKŁADKA 5: PANEL ADMINA (WIDOCZNA TYLKO DLA ADMINA) ---
-if st.session_state["user"]["is_admin"]:
+# --- ZAKŁADKA 5: PANEL ZARZĄDZANIA (MODERATORZY I ADMIN) ---
+if can_manage:
     with tabs[4]:
-        st.header("👑 Panel Zarządzania Klanem (Administrator)")
+        st.header("🛡️ Panel Zarządzania Klanem")
 
-        # 1. OCZEKUJĄCE REJESTRACJE
+        # 1. OCZEKUJĄCE REJESTRACJE (Dostępne dla Moderatorów i Admina)
         st.subheader("⏳ Oczekujące Konta na Akceptację")
         pending_players = [p for p in players_list if not p["is_approved"]]
 
         if pending_players:
             for p in pending_players:
                 c1, c2, c3 = st.columns([3, 1, 1])
-                c1.write(f"👤 **{p['player_name']}** (Hasło: `{p['password']}`)")
+                info_str = f"👤 **{p['player_name']}**"
+                if is_user_admin:
+                    info_str += f" (Hasło: `{p['password']}`)"
+                c1.write(info_str)
+
                 if c2.button("✅ Zatwierdź", key=f"app_{p['player_name']}"):
                     approve_player(p["player_name"])
                     st.success(f"Zatwierdzono gracza {p['player_name']}!")
@@ -490,31 +512,107 @@ if st.session_state["user"]["is_admin"]:
 
         st.divider()
 
-        # 2. ZARZĄDZANIE HASTA i AKTYWNYMI GRACZAMI
-        st.subheader("👥 Podgląd Graczy i Reset Haseł")
+        # 2. WYRZUCAENIE CZŁONKÓW KLANU (Dostępne dla Moderatorów i Admina)
+        st.subheader("🚪 Zarządzanie Członkami (Wyrzucanie z Klanu)")
         approved_players = [p for p in players_list if p["is_approved"]]
 
-        df_approved = pd.DataFrame(approved_players)[
-            ["player_name", "password", "is_admin"]
-        ]
-        df_approved.columns = ["Nick Gracza", "Hasło", "Czy Admin?"]
-        st.dataframe(df_approved, width="stretch", hide_index=True)
-
-        st.markdown("### 🔑 Zmień Hasło Gracza (w razie zapomnienia)")
-        c_sel, c_pass, c_btn = st.columns([2, 2, 1])
-        with c_sel:
-            user_to_reset = st.selectbox(
-                "Wybierz Gracza:", [p["player_name"] for p in approved_players]
+        # Podgląd listy graczy
+        display_data = []
+        for p in approved_players:
+            role = (
+                "👑 Admin"
+                if p["is_admin"]
+                else (
+                    "⚔️ Moderator"
+                    if p.get("is_moderator", False)
+                    else "🛡️ Gracz"
+                )
             )
-        with c_pass:
-            new_pass_val = st.text_input("Nowe Hasło:", type="password")
-        with c_btn:
-            st.write("")
-            st.write("")
-            if st.button("Ustaw Hasło"):
-                if new_pass_val.strip():
-                    update_player_password(user_to_reset, new_pass_val.strip())
-                    st.success(f"Zmieniono hasło dla {user_to_reset}!")
+            row = {"Nick": p["player_name"], "Ranga": role}
+            if is_user_admin:
+                row["Hasło"] = p["password"]
+            display_data.append(row)
+
+        st.dataframe(
+            pd.DataFrame(display_data), width="stretch", hide_index=True
+        )
+
+        # Wyrzucanie gracza
+        st.markdown("### 🚫 Wyrzuć Gracza z Klanu")
+        kickable_players = []
+        for p in approved_players:
+            # Nie można wyrzucić samego siebie
+            if p["player_name"] == current_user["player_name"]:
+                continue
+            # Moderator nie może wyrzucić Admina ani innego Moderatora
+            if not is_user_admin and (
+                p["is_admin"] or p.get("is_moderator", False)
+            ):
+                continue
+            kickable_players.append(p["player_name"])
+
+        if kickable_players:
+            col_kick_sel, col_kick_btn = st.columns([3, 1])
+            with col_kick_sel:
+                player_to_kick = st.selectbox(
+                    "Wybierz osobę do usunięcia:", kickable_players
+                )
+            with col_kick_btn:
+                st.write("")
+                st.write("")
+                if st.button("🔴 Usunąć z Klanu", type="primary"):
+                    delete_player(player_to_kick)
+                    st.success(f"Usunięto gracza {player_to_kick} z klanu!")
                     st.rerun()
-                else:
-                    st.warning("Wpisz nowe hasło!")
+        else:
+            st.caption("Brak graczy możliwych do usunięcia.")
+
+        # 3. TYLKO DLA ADMINA: ZARZĄDZANIE RANGAMI I HASŁAMI
+        if is_user_admin:
+            st.divider()
+            st.header("👑 Sekcja Lidera (Tylko Admin)")
+
+            col_admin_left, col_admin_right = st.columns(2)
+
+            with col_admin_left:
+                st.subheader("⚔️ Nadawanie Rangi Moderatora")
+                mod_candidates = [
+                    p["player_name"]
+                    for p in approved_players
+                    if not p["is_admin"]
+                ]
+                if mod_candidates:
+                    selected_mod_user = st.selectbox(
+                        "Wybierz Gracza do zmiany roli:", mod_candidates
+                    )
+                    current_mod_status = players_dict[selected_mod_user].get(
+                        "is_moderator", False
+                    )
+
+                    new_status = st.checkbox(
+                        "Ranga Moderatora", value=current_mod_status
+                    )
+
+                    if st.button("Zapisz Rangę"):
+                        update_player_mod_status(selected_mod_user, new_status)
+                        st.success(
+                            f"Zaktualizowano rangę dla {selected_mod_user}!"
+                        )
+                        st.rerun()
+
+            with col_admin_right:
+                st.subheader("🔑 Reset Hasła Gracza")
+                user_to_reset = st.selectbox(
+                    "Wybierz Gracza:",
+                    [p["player_name"] for p in approved_players],
+                )
+                new_pass_val = st.text_input("Nowe Hasło:", type="password")
+                if st.button("Ustaw Nowe Hasło"):
+                    if new_pass_val.strip():
+                        update_player_password(
+                            user_to_reset, new_pass_val.strip()
+                        )
+                        st.success(f"Zmieniono hasło dla {user_to_reset}!")
+                        st.rerun()
+                    else:
+                        st.warning("Wpisz nowe hasło!")
