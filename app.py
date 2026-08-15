@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 from supabase import Client, create_client
 
-# Konfiguracja strony
+# Konfiguracja strony Streamlit
 st.set_page_config(
     page_title="Pax Dei — Clan Vault Manager", page_icon="⚔️", layout="wide"
 )
@@ -180,27 +180,29 @@ TRANSLATIONS = {
     },
 }
 
-# 2. SELEKCJA JĘZYKA (Panel Boczny - Domylnie English)
+# 2. SELEKCJA JĘZYKA (Panel Boczny - Domyślnie English)
 st.sidebar.title("⚙️ Settings")
 lang_choice = st.sidebar.selectbox(
     "🌐 Language / Język", ["English", "Polski"], index=0
 )
 L = TRANSLATIONS[lang_choice]
 
-# CATEGORIES WITH EMOJIS & BOWS IN TOOLS
+# CATEGORIES LIST MATCHING DATABASE CATEGORIES EXACTLY
 CATEGORIES = [
     "⚔️ 1. Weapons (T2-T4)",
     "⛏️ 2. Tools & Bows (T2-T4)",
-    "🛡️ 3. Armor (Heavy/Medium/Light)",
-    "🔩 4. Metals & Crafting Components",
-    "🦣 5. Leather, Cloth & Wood",
-    "🍺 6. Food, Drinks & Ingredients",
-    "🧪 7. Alchemy & Herbs",
-    "📦 8. Other (Jewelry, Clothing, Building)",
+    "🛡️ 3. Heavy Armor",
+    "🛡️ 4. Medium Armor",
+    "🛡️ 5. Light Armor",
+    "🔩 6. Metals & Crafting Components",
+    "🦣 7. Leather, Cloth & Wood",
+    "🍺 8. Food, Drinks & Ingredients",
+    "🧪 9. Alchemy & Herbs",
+    "📦 10. Other (Jewelry, Clothing, Building)",
 ]
 
 
-# --- FUNKCJE BAZODANOWE ---
+# --- FUNKCJE BAZODANOWE SUPABASE ---
 def get_inventory_from_db():
     res = (
         supabase.table("inventory")
@@ -212,7 +214,7 @@ def get_inventory_from_db():
         row["item_name"]: {
             "quantity": row["quantity"],
             "category": row.get(
-                "category", "📦 8. Other (Jewelry, Clothing, Building)"
+                "category", "📦 10. Other (Jewelry, Clothing, Building)"
             ),
             "sort_order": row.get("sort_order", 999),
         }
@@ -223,7 +225,7 @@ def get_inventory_from_db():
 def update_item_qty(
     item_name,
     quantity,
-    category="📦 8. Other (Jewelry, Clothing, Building)",
+    category="📦 10. Other (Jewelry, Clothing, Building)",
     sort_order=999,
 ):
     supabase.table("inventory").upsert(
@@ -379,9 +381,9 @@ if st.session_state["user"] is None:
     st.warning(L["not_logged_warn"])
     st.stop()
 
-# RECEPTURY DLA CRAFTINGU Z EMOTIKONAMI
+# RECEPTURY DLA CRAFTINGU
 recipes = {
-    "🪓 Steel Chopping Axe": {
+    "🪓 Steel Chopping Axe IV": {
         "category": "⛏️ 2. Tools & Bows (T2-T4)",
         "sort_order": 50,
         "ingredients": {
@@ -392,19 +394,15 @@ recipes = {
         "yield": 1,
     },
     "🪵 Fine Axe Handle": {
-        "category": "🔩 4. Metals & Crafting Components",
+        "category": "🔩 6. Metals & Crafting Components",
         "sort_order": 220,
-        "ingredients": {
-            "🔩 Bronze Nails": 10,
-            "Leather Band": 5,
-            "Long Wood Stock": 2,
-        },
+        "ingredients": {"🔩 Bronze Nails": 10},
         "yield": 1,
     },
     "🔩 Bronze Nails": {
-        "category": "🔩 4. Metals & Crafting Components",
+        "category": "🔩 6. Metals & Crafting Components",
         "sort_order": 231,
-        "ingredients": {"🧱 Bronze Bar": 2},
+        "ingredients": {"🧱 Bronze Ingot": 2},
         "yield": 100,
     },
 }
@@ -529,7 +527,8 @@ with tabs[1]:
                     new_qty = inventory_qty_only.get(req_item, 0) - req_qty
                     item_info = inventory_data.get(req_item, {})
                     item_cat = item_info.get(
-                        "category", "📦 8. Other (Jewelry, Clothing, Building)"
+                        "category",
+                        "📦 10. Other (Jewelry, Clothing, Building)",
                     )
                     item_order = item_info.get("sort_order", 999)
 
@@ -540,7 +539,7 @@ with tabs[1]:
 
                 target_recipe = recipes[target_item]
                 target_cat = target_recipe.get(
-                    "category", "📦 8. Other (Jewelry, Clothing, Building)"
+                    "category", "📦 10. Other (Jewelry, Clothing, Building)"
                 )
                 target_order = target_recipe.get("sort_order", 999)
                 current_item_qty = inventory_qty_only.get(target_item, 0)
