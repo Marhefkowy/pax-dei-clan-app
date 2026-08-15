@@ -20,16 +20,35 @@ def init_supabase():
 
 supabase = init_supabase()
 
+# DEFINICJA KATEGORII PAX DEI
+CATEGORIES = [
+    "⚔️ 1. Bronie i Narzędzia (T2-T4)",
+    "🛡️ 2. Pancerze i Ekwipunek (Heavy/Medium/Light T2-T4)",
+    "⛏️ 3. Metale i Obróbka",
+    "🦣 4. Skóry i Kaletnictwo",
+    "🧵 5. Tkaniny i Zioła Krawieckie",
+    "🍺 6. Jedzenie, Napoje i Składniki (T3-T4 / PvP)",
+    "🧪 7. Alchemia, Oleje i Mikstury",
+    "🪵 8. Budownictwo i Surowce Bazowe",
+]
+
 
 # --- FUNKCJE BAZODANOWE ---
 def get_inventory_from_db():
     res = supabase.table("inventory").select("*").execute()
-    return {row["item_name"]: row["quantity"] for row in res.data}
+    # Zwraca słownik: {item_name: {"quantity": qty, "category": cat}}
+    return {
+        row["item_name"]: {
+            "quantity": row["quantity"],
+            "category": row.get("category", "🪵 8. Budownictwo i Surowce Bazowe"),
+        }
+        for row in res.data
+    }
 
 
-def update_item_qty(item_name, quantity):
+def update_item_qty(item_name, quantity, category="🪵 8. Budownictwo i Surowce Bazowe"):
     supabase.table("inventory").upsert(
-        {"item_name": item_name, "quantity": quantity}
+        {"item_name": item_name, "quantity": quantity, "category": category}
     ).execute()
 
 
@@ -95,12 +114,17 @@ def update_player_mod_status(nick, is_mod):
 
 # Pobranie danych
 try:
-    inventory = get_inventory_from_db()
+    inventory_data = get_inventory_from_db()
     players_list = get_all_players()
     players_dict = {p["player_name"]: p for p in players_list}
 except Exception as e:
     st.error("Błąd połączenia z bazą danych Supabase.")
     st.stop()
+
+# Słownik do prostego operowania na ilościach w craftingu: {item_name: quantity}
+inventory_qty_only = {
+    item: data["quantity"] for item, data in inventory_data.items()
+}
 
 # --- AUTORYZACJA I PROFIL GRACZA (SIDEBAR) ---
 st.sidebar.title("🔐 Logowanie Gracza")
@@ -176,6 +200,7 @@ if st.session_state["user"] is None:
 # 2. BAZA RECEPTUR
 recipes = {
     "Steel Chopping Axe": {
+        "category": "⚔️ 1. Bronie i Narzędzia (T2-T4)",
         "ingredients": {
             "Fine Axe Handle": 1,
             "Steel Axe Head": 1,
@@ -184,6 +209,7 @@ recipes = {
         "yield": 1,
     },
     "Fine Axe Handle": {
+        "category": "⛏️ 3. Metale i Obróbka",
         "ingredients": {
             "Bronze Nails": 10,
             "Leather Band": 5,
@@ -191,9 +217,18 @@ recipes = {
         },
         "yield": 1,
     },
-    "Bronze Nails": {"ingredients": {"Bronze Bar": 2}, "yield": 100},
-    "Bronze Bar": {"ingredients": {"Bronze Ingot": 5}, "yield": 2},
+    "Bronze Nails": {
+        "category": "⛏️ 3. Metale i Obróbka",
+        "ingredients": {"Bronze Bar": 2},
+        "yield": 100,
+    },
+    "Bronze Bar": {
+        "category": "⛏️ 3. Metale i Obróbka",
+        "ingredients": {"Bronze Ingot": 5},
+        "yield": 2,
+    },
     "Bronze Ingot": {
+        "category": "⛏️ 3. Metale i Obróbka",
         "ingredients": {"Copper Ingot": 20, "Tin Ingot": 10},
         "yield": 20,
     },
@@ -234,16 +269,47 @@ if can_manage:
 
 tabs = st.tabs(tab_names)
 
-# --- ZAKŁADKA 1: STAN MAGAZYNU ---
+# --- ZAKŁADKA 1: STAN MAGAZYNU (Z FILTREM KATEGORII) ---
 with tabs[0]:
     st.header("Aktualny Stan Skrzyń Klanowych (Live Sync)")
 
-    df_inv = pd.DataFrame(
-        list(inventory.items()),
-        columns=["Przedmiot / Surowiec", "Ilość w Magazynie"],
-    )
+    col_filter, col_search = st.columns([2, 2])
+    with col_filter:
+        selected_cat = st.selectbox(
+            "📁 Filtruj według Kategorii:", ["Wszystkie Kategorii"] + CATEGORIES
+        )
+    with col_search:
+        search_query = st.text_input("🔍 Szukaj przedmiotu:", "")
 
-    st.dataframe(df_inv, width="stretch", hide_index=True)
+    # Przygotowanie danych do tabeli
+    inv_list = []
+    for item_name, data in inventory_data.items():
+        inv_list.append(
+            {
+                "Przedmiot / Surowiec": item_name,
+                "Ilość": data["quantity"],
+                "Kategoria": data["category"],
+            }
+        )
+
+    df_inv = pd.DataFrame(inv_list)
+
+    if not df_inv.empty:
+        # Filtrowanie po kategorii
+        if selected_cat != "Wszystkie Kategorii":
+            df_inv = df_inv[df_inv["Kategoria"] == selected_cat]
+
+        # Filtrowanie po wyszukiwarce
+        if search_query.strip():
+            df_inv = df_inv[
+                df_inv["Przedmiot / Surowiec"].str.contains(
+                    search_query, case=False
+                )
+            ]
+
+        st.dataframe(df_inv, width="stretch", hide_index=True)
+    else:
+        st.info("Brak przedmiotów w magazynie.")
 
     if st.button("🔄 Odśwież stany z bazy"):
         st.rerun()
@@ -265,7 +331,11 @@ with tabs[1]:
         raw_reqs = get_raw_requirements(target_item, craft_amount)
         st.subheader("Wymagane surowce bazowe:")
         for req_item, req_qty in raw_reqs.items():
-            st.write(f"- **{req_item}**: {req_qty} szt.")
+            in_stock = inventory_qty_only.get(req_item, 0)
+            status_color = "🟢" if in_stock >= req_qty else "🔴"
+            st.write(
+                f"- {status_color} **{req_item}**: {req_qty} szt. *(W magazynie: {in_stock} szt.)*"
+            )
 
     with col2:
         st.subheader("Akcja")
@@ -274,22 +344,34 @@ with tabs[1]:
 
             missing = {}
             for req_item, req_qty in raw_reqs.items():
-                current_stock = inventory.get(req_item, 0)
+                current_stock = inventory_qty_only.get(req_item, 0)
                 if current_stock < req_qty:
                     missing[req_item] = req_qty - current_stock
 
             if missing:
                 st.error(f"❌ Brak surowców w magazynie! Brakuje: {missing}")
             else:
+                # Odejmij surowce bazowe
                 for req_item, req_qty in raw_reqs.items():
-                    new_qty = inventory.get(req_item, 0) - req_qty
-                    update_item_qty(req_item, new_qty)
+                    new_qty = inventory_qty_only.get(req_item, 0) - req_qty
+                    item_cat = (
+                        inventory_data.get(req_item, {}).get(
+                            "category", "🪵 8. Budownictwo i Surowce Bazowe"
+                        )
+                    )
+                    update_item_qty(req_item, new_qty, item_cat)
                     log_action(
                         current_nick, "Zużycie (Crafting)", req_item, req_qty
                     )
 
-                current_item_qty = inventory.get(target_item, 0)
-                update_item_qty(target_item, current_item_qty + craft_amount)
+                # Dodaj gotowy przedmiot
+                target_cat = recipes[target_item].get(
+                    "category", "🪵 8. Budownictwo i Surowce Bazowe"
+                )
+                current_item_qty = inventory_qty_only.get(target_item, 0)
+                update_item_qty(
+                    target_item, current_item_qty + craft_amount, target_cat
+                )
                 log_action(
                     current_nick,
                     "Wytworzenie (Crafting)",
@@ -306,40 +388,64 @@ with tabs[1]:
 with tabs[2]:
     st.header("Manualna Aktualizacja Magazynu")
 
-    all_items = sorted(list(set(list(inventory.keys()) + list(recipes.keys()))))
+    all_known_items = sorted(
+        list(set(list(inventory_data.keys()) + list(recipes.keys())))
+    )
 
-    col_add, col_item, col_qty = st.columns(3)
+    col_add, col_item, col_cat, col_qty = st.columns([1.5, 2, 2.5, 1])
     with col_add:
         action_type = st.radio("Typ operacji:", ["Dostawa (+)", "Zużycie (-)"])
     with col_item:
-        item_to_update = st.selectbox("Przedmiot:", all_items)
+        item_to_update = st.selectbox(
+            "Przedmiot:", all_known_items + ["➕ Inny (nowy)"]
+        )
+        if item_to_update == "➕ Inny (nowy)":
+            item_to_update = st.text_input("Wpisz nazwę nowego przedmiotu:")
+    with col_cat:
+        # Domyślna kategoria z bazy jeśli przedmiot istnieje
+        default_cat_index = 0
+        if item_to_update in inventory_data:
+            existing_cat = inventory_data[item_to_update]["category"]
+            if existing_cat in CATEGORIES:
+                default_cat_index = CATEGORIES.index(existing_cat)
+
+        item_category = st.selectbox(
+            "Kategoria przedmiotu:", CATEGORIES, index=default_cat_index
+        )
     with col_qty:
         update_qty = st.number_input("Ilość:", min_value=1, value=10, step=1)
 
     if st.button("Zapisz Zmianę w Magazynie"):
-        current_nick = st.session_state["user"]["player_name"]
-        current_qty = inventory.get(item_to_update, 0)
-
-        if action_type == "Dostawa (+)":
-            new_qty = current_qty + update_qty
-            update_item_qty(item_to_update, new_qty)
-            log_action(current_nick, "Dostawa (+)", item_to_update, update_qty)
-            st.success(
-                f"Zapisano w chmurze: +{update_qty}x {item_to_update} (Gracz: {current_nick})."
-            )
+        if not item_to_update.strip():
+            st.error("Wpisz prawidłową nazwę przedmiotu!")
         else:
-            if current_qty < update_qty:
-                st.warning("Nie można odjąć więcej niż znajduje się w skrzyni!")
-            else:
-                new_qty = current_qty - update_qty
-                update_item_qty(item_to_update, new_qty)
+            current_nick = st.session_state["user"]["player_name"]
+            current_qty = inventory_qty_only.get(item_to_update, 0)
+
+            if action_type == "Dostawa (+)":
+                new_qty = current_qty + update_qty
+                update_item_qty(item_to_update, new_qty, item_category)
                 log_action(
-                    current_nick, "Zużycie (-)", item_to_update, update_qty
+                    current_nick, "Dostawa (+)", item_to_update, update_qty
                 )
-                st.info(
-                    f"Zapisano w chmurze: -{update_qty}x {item_to_update} (Gracz: {current_nick})."
+                st.success(
+                    f"Zapisano w chmurze: +{update_qty}x {item_to_update} (Kategoria: {item_category})."
                 )
-        st.rerun()
+            else:
+                if current_qty < update_qty:
+                    st.warning(
+                        "Nie można odjąć więcej niż znajduje się w skrzyni!"
+                    )
+                else:
+                    new_qty = current_qty - update_qty
+                    update_item_qty(item_to_update, new_qty, item_category)
+                    log_action(
+                        current_nick, "Zużycie (-)", item_to_update, update_qty
+                    )
+                    st.info(
+                        f"Zapisano w chmurze: -{update_qty}x {item_to_update}."
+                    )
+            st.rerun()
 
 # --- ZAKŁADKA 4: DZIENNIK I STATYSTYKI ---
 with tabs[3]:
@@ -487,7 +593,7 @@ if can_manage:
     with tabs[4]:
         st.header("🛡️ Panel Zarządzania Klanem")
 
-        # 1. OCZEKUJĄCE REJESTRACJE (Dostępne dla Moderatorów i Admina)
+        # 1. OCZEKUJĄCE REJESTRACJE
         st.subheader("⏳ Oczekujące Konta na Akceptację")
         pending_players = [p for p in players_list if not p["is_approved"]]
 
@@ -512,11 +618,10 @@ if can_manage:
 
         st.divider()
 
-        # 2. WYRZUCAENIE CZŁONKÓW KLANU (Dostępne dla Moderatorów i Admina)
+        # 2. WYRZUCANIE CZŁONKÓW KLANU
         st.subheader("🚪 Zarządzanie Członkami (Wyrzucanie z Klanu)")
         approved_players = [p for p in players_list if p["is_approved"]]
 
-        # Podgląd listy graczy
         display_data = []
         for p in approved_players:
             role = (
@@ -537,14 +642,11 @@ if can_manage:
             pd.DataFrame(display_data), width="stretch", hide_index=True
         )
 
-        # Wyrzucanie gracza
         st.markdown("### 🚫 Wyrzuć Gracza z Klanu")
         kickable_players = []
         for p in approved_players:
-            # Nie można wyrzucić samego siebie
             if p["player_name"] == current_user["player_name"]:
                 continue
-            # Moderator nie może wyrzucić Admina ani innego Moderatora
             if not is_user_admin and (
                 p["is_admin"] or p.get("is_moderator", False)
             ):
